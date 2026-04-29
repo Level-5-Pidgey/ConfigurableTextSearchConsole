@@ -1,0 +1,116 @@
+{
+  "source": {
+    "kind": "FileSource",
+    "path": "D:\\Carl\\Documents\\CodeRepo\\ConfigurableTextSearchConsole\\emails.csv"
+  },
+  "format": {
+    "kind": "Csv",
+    "hasHeader": true,
+    "encoding": "utf-8",
+    "columnMappings": [
+      {
+        "ordinal": 0,
+        "fieldName": "file"
+      },
+      {
+        "ordinal": 1,
+        "fieldName": "message"
+      }
+    ]
+  },
+  "fields": [
+    {
+      "fieldName": "file",
+      "dataType": "Text",
+      "isDefault": false,
+      "isIdentifier": true,
+      "isStored": true,
+      "mapping": {
+        "kind": "Csv",
+        "sourceColumn": "file",
+        "extractor": {
+          "kind": "Direct"
+        }
+      }
+    },
+    {
+      "fieldName": "body",
+      "dataType": "Text",
+      "isDefault": true,
+      "isStored": false,
+      "fieldStrategy": "Analyzed",
+      "mapping" : {
+        "kind": "Csv",
+        "sourceColumn": "message",
+        "extractor": {
+          "kind": "EmailBody"
+        }
+      }
+    },
+    {
+      "fieldName": "to",
+      "dataType": "Text",
+      "isDefault": false,
+      "isStored": true,
+      "mapping" : {
+        "kind": "Csv",
+        "sourceColumn": "message",
+        "extractor": {
+          "kind": "Regex",
+          "rule": "To:\\s*([^\\n\\r]+)",
+          "group": 1
+        }
+      }
+    },
+    {
+      "fieldName": "from",
+      "dataType": "Text",
+      "isDefault": false,
+      "isStored": true,
+      "mapping" : {
+        "kind": "Csv",
+        "sourceColumn": "message",
+        "extractor": {
+          "kind": "Regex",
+          "rule": "From:\\s*([^\\n\\r]+)",
+          "group": 1
+        }
+      }
+    },
+    {
+      "fieldName": "date",
+      "dataType": "Date",
+      "fieldStrategy": "Range",
+      "isDefault": false,
+      "isStored": true,
+      "mapping" : {
+        "kind": "Csv",
+        "sourceColumn": "message",
+        "extractor": {
+          "kind": "Regex",
+          "rule": "Date:\\s*\\w+, ([^(\\r\\n]+)",
+          "group": 1,
+          "transform": {
+            "inputFormat": "dd MMM yyyy HH:mm:ss zzz",
+            "outputKind": "Iso8601"
+          }
+        }
+      }
+    }
+  ],
+  "indexMethod": {
+    "name": "Lucene",
+    "settings": {
+      "path": "D:\\Carl\\Documents\\CodeRepo\\ConfigurableTextSearchConsole\\ConfigurableTextSearchConsole\\bin\\Debug\\net10.0\\LuceneIndex"
+    }
+  },
+  "returnInfo": {
+    "returnField": "body",
+    "maxRelatedDocuments": 3,
+    "showSimilar": true,
+    "relatedDocumentRules": [
+      { "fieldName": "date" },
+      { "fieldName": "from" }
+    ]
+  }
+}
