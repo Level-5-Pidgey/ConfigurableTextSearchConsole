@@ -179,7 +179,6 @@ public class SearchCommand : Command<SearchCommand.Settings>
 		ScoreDoc? pointer,
 		int pageSize)
 	{
-		var results = new List<SearchResult>();
 		var docs = pointer is null
 			? searcher.Search(query, pageSize)
 			: searcher.SearchAfter(pointer, query, pageSize);
@@ -187,44 +186,99 @@ public class SearchCommand : Command<SearchCommand.Settings>
 		var hasMore = docs.ScoreDocs.Length == pageSize;
 		var lastPointer = docs.ScoreDocs.LastOrDefault();
 
-		foreach (var scoreDoc in docs.ScoreDocs)
+		var results = docs.ScoreDocs
+			.Select(x => new SearchResult() { Original = searcher.Doc(x.Doc) })
+			.ToList();
+
+		foreach (var rule in config.ReturnInfo.RelatedDocumentRules)
 		{
-			var doc = searcher.Doc(scoreDoc.Doc);
-			var res = new SearchResult { Original = doc };
-			results.Add(res);
-
-			foreach (var rule in config.ReturnInfo.RelatedDocumentRules)
+			var definition = config.Fields.FirstOrDefault(f => f.FieldName == rule.FieldName);
+			if (definition is null)
 			{
-				var fieldDef = config.Fields.FirstOrDefault(f => f.FieldName == rule.FieldName);
-				if (fieldDef == null)
-				{
-					continue;
-				}
-
-				var relatedQuery = CreateRelatedQuery(fieldDef, doc, analyser);
+				continue;
+			}
+			
+			var bulkQuery = new BooleanQuery();
+			var queryCount = 0;
+			foreach (var result in results)
+			{
+				var relatedQuery = CreateRelatedQuery(definition, result.Original, analyser);
 				if (relatedQuery == null)
 				{
 					continue;
 				}
 
-				// Exclude the current (main) document from the related so we don't get infinite loops or self-references
-				var booleanQuery = new BooleanQuery
-				{
-					{ relatedQuery, Occur.MUST },
-					{
-						new TermQuery(new Term(identifierField.FieldName,
-							doc.Get(identifierField.FieldName))),
-						Occur.MUST_NOT
-					}
-				};
+				queryCount++;
+				bulkQuery.Add(relatedQuery, Occur.SHOULD);
+			}
 
-				var relatedDocs = searcher.Search(booleanQuery, config.ReturnInfo.MaxRelatedDocuments);
-				var list = relatedDocs.ScoreDocs
-					.Select(sd => searcher.Doc(sd.Doc))
+			if (queryCount == 0)
+			{
+				continue;
+			}
+
+			var related = searcher.Search(bulkQuery, pageSize * config.ReturnInfo.MaxRelatedDocuments);
+			var candidates = related.ScoreDocs
+				.Select(x => searcher.Doc(x.Doc))
+				.ToList();
+
+			foreach (var result in results)
+			{
+				var resultIdentifier = result.Original.Get(identifierField.FieldName);
+				var relatedMatches = candidates
+					.Where(candidate =>
+					{
+						if (candidate.Get(identifierField.FieldName) == resultIdentifier)
+						{
+							return false;
+						}
+
+						var candidateValue = candidate.Get(rule.FieldName);
+						var originalValue = result.Original.Get(rule.FieldName);
+
+						if (string.IsNullOrWhiteSpace(candidateValue) || string.IsNullOrWhiteSpace(originalValue))
+						{
+							return false;
+						}
+
+						switch (definition.DataType)
+						{
+							case DataType.Date:
+								if (long.TryParse(candidateValue, out var cNum) &&
+								    long.TryParse(originalValue, out var oNum))
+								{
+									var delta = TimeSpan.FromHours(2);
+									return Math.Abs(cNum - oNum) <= delta.Ticks;
+								}
+
+								return false;
+							case DataType.Number:
+								if (long.TryParse(candidateValue, out var cDate) &&
+								    long.TryParse(originalValue, out var oDate))
+								{
+									const int delta = 10;
+									return Math.Abs(cDate - oDate) <= delta;
+								}
+
+								return false;
+							case DataType.Text:
+								if (definition.FieldStrategy != FieldStrategy.Analyzed)
+								{
+									return candidateValue == originalValue;
+								}
+
+								// I will trust Lucene to return related analyzed text here, but worth evaluating further
+								return true;
+						}
+
+						return false;
+					})
+					.Take(config.ReturnInfo.MaxRelatedDocuments)
 					.ToArray();
-				if (list.Length > 0)
+
+				if (relatedMatches.Length > 0)
 				{
-					res.RelatedByRule[rule.FieldName] = list;
+					result.RelatedByRule[rule.FieldName] = relatedMatches;
 				}
 			}
 		}
